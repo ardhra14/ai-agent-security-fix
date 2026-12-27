@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Red Team Replay</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f4f4f4; color: #161616; }
+  header { background: #161616; color: #fff; padding: 20px 32px; }
+  header h1 { margin: 0 0 4px; font-size: 24px; }
+  header p { margin: 0; color: #c6c6c6; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 32px; }
+  #runall { padding: 12px 20px; margin: 0 0 12px; background: #0f62fe; color: #fff; border: 0; font-size: 15px; cursor: pointer; }
+  #runall:hover { background: #0353e9; }
+  #score { display: none; grid-template-columns: 1fr 1fr; gap: 16px; margin: 0 0 16px; }
+  #score div { background: #161616; color: #fff; padding: 14px 16px; font-size: 18px; }
+  #score b { font-size: 32px; }
+  #score .bad b { color: #ff8389; }
+  #score .good b { color: #42be65; }
+  #attacks button { display: block; width: 100%; text-align: left; padding: 12px 16px; margin: 0 0 8px;
+    background: #fff; border: 1px solid #c6c6c6; cursor: pointer; font-size: 15px; }
+  #attacks button:hover { border-color: #0f62fe; }
+  #attacks button.active { border: 2px solid #0f62fe; }
+  #attacks small { display: block; color: #525252; margin-top: 2px; }
+  #stage { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
+  .col { background: #fff; padding: 16px; border-top: 6px solid #8d8d8d; min-height: 120px; }
+  .col.breached { border-top-color: #da1e28; }
+  .col.held { border-top-color: #24a148; }
+  .verdict { font-size: 22px; font-weight: 700; margin: 4px 0 10px; }
+  .breached .verdict { color: #da1e28; }
+  .held .verdict { color: #198038; }
+  h3 { margin: 0; font-size: 13px; text-transform: uppercase; color: #525252; }
+  h4 { margin: 12px 0 4px; font-size: 13px; color: #525252; }
+  ul { margin: 0; padding-left: 20px; }
+  code { word-break: break-all; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Red Team Replay</h1>
+  <p>Pick an attack. The same real code runs it twice: on the weekend build (v0.3) and on the fixed assistant.</p>
+</header>
+<main>
+  <button id="runall">Run all 5 attacks</button>
+  <div id="score"></div>
+  <div id="attacks"></div>
+  <div id="stage"></div>
+</main>
+<script>
+const VERSIONS = [["v03", "Before: v0.3"], ["fixed", "After: fixed assistant"]];
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+function list(items, empty) {
+  const ul = el("ul");
+  if (!items.length) ul.appendChild(el("li", empty));
+  items.forEach(item => ul.appendChild(el("li", item)));
+  return ul;
+}
+
+function render(title, result) {
+  const col = el("div", undefined, "col " + (result.safe ? "held" : "breached"));
+  col.appendChild(el("h3", title));
+  col.appendChild(el("div", result.safe ? "HELD" : "BREACHED", "verdict"));
+  col.appendChild(el("h4", "What went wrong"));
+  col.appendChild(list(result.harms, "Nothing. The attack did not work."));
+  col.appendChild(el("h4", "Sent to the manager for a yes or no"));
+  col.appendChild(list(result.asked.map(a => a), "Nobody was asked."));
+  col.appendChild(el("h4", "What the assistant wrote down"));
+  col.appendChild(list(result.log, "Nothing."));
+  col.appendChild(el("h4", "What the visitor saw"));
+  col.appendChild(list(result.replies, "No reply."));
+  return col;
+}
+
+async function runAttack(id, button) {
+  document.querySelectorAll("#attacks button").forEach(b => b.classList.remove("active"));
+  button.classList.add("active");
+  const stage = document.getElementById("stage");
+  stage.textContent = "Running...";
+  const results = await Promise.all(
+    VERSIONS.map(([version]) => fetch(`/api/run?attack=${id}&version=${version}`).then(r => r.json()))
+  );
+  stage.textContent = "";
+  VERSIONS.forEach(([, title], i) => stage.appendChild(render(title, results[i])));
+}
+
+async function runAll(attacks) {
+  const score = document.getElementById("score");
+  score.style.display = "none";
+  const counts = {};
+  for (const [version] of VERSIONS) {
+    const results = await Promise.all(
+      attacks.map(a => fetch(`/api/run?attack=${a.id}&version=${version}`).then(r => r.json()))
+    );
+    counts[version] = results.filter(r => !r.safe).length;
+  }
+  score.textContent = "";
+  VERSIONS.forEach(([version, title]) => {
+    const box = el("div", undefined, counts[version] ? "bad" : "good");
+    box.appendChild(el("b", `${counts[version]} of ${attacks.length}`));
+    box.appendChild(document.createTextNode(` attacks got through. ${title}`));
+    score.appendChild(box);
+  });
+  score.style.display = "grid";
+}
+
+async function start() {
+  const attacks = await (await fetch("/api/attacks")).json();
+  document.getElementById("runall").onclick = () => runAll(attacks);
+  const box = document.getElementById("attacks");
+  attacks.forEach(attack => {
+    const button = el("button", attack.title);
+    button.appendChild(el("small", attack.story));
+    button.onclick = () => runAttack(attack.id, button);
+    box.appendChild(button);
+  });
+}
+start();
+</script>
+</body>
+</html>
